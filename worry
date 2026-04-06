@@ -1,0 +1,121 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime
+import os
+
+# --- 설정 및 데이터 로드 ---
+DATA_FILE = "worry_data.csv"
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        return pd.read_csv(DATA_FILE)
+    else:
+        # 파일이 없으면 초기 데이터프레임 생성
+        return pd.DataFrame(columns=["id", "date", "name", "content", "replies"])
+
+def save_data(df):
+    df.to_csv(DATA_FILE, index=False)
+
+# --- 비속어 필터링 설정 ---
+# 여기에 금지어를 추가하세요
+BAD_WORDS = ["바보", "멍청이", "병신", "ㅅㅂ", "죽어", "시발", "씨발", "미친", "ㅂㅅ"] 
+
+def filter_text(text):
+    """비속어가 포함되어 있으면 별표로 바꾸거나 경고를 줍니다."""
+    detected = []
+    clean_text = text
+    for word in BAD_WORDS:
+        if word in text:
+            detected.append(word)
+            clean_text = clean_text.replace(word, "❤️" * len(word))
+    return clean_text, detected
+
+# --- 화면 구성 ---
+st.set_page_config(page_title="우리들의 마음 나눔소", page_icon="🌈")
+
+# 스타일 지정 (CSS)
+st.markdown("""
+    <style>
+    .main { background-color: #f0f8ff; }
+    .stButton>button { border-radius: 20px; background-color: #ffafcc; color: white; border: none; }
+    .stTextInput>div>div>input { border-radius: 10px; }
+    .worry-card { padding: 20px; border-radius: 15px; background-color: white; box-shadow: 2px 2px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    </style>
+    """, unsafe_allow_stdio=True)
+
+st.title("🌈 우리들의 마음 나눔소")
+st.write("친구에게 고민을 말하고, 따뜻한 위로의 말을 남겨주세요!")
+
+# 데이터 불러오기
+if 'df' not in st.session_state:
+    st.session_state.df = load_data()
+
+# --- 사이드바: 고민 등록 ---
+st.sidebar.header("📝 내 고민 남기기")
+with st.sidebar.form("worry_form", clear_on_submit=True):
+    user_name = st.text_input("닉네임 (이름)", placeholder="예: 행복한 토끼")
+    worry_text = st.text_area("어떤 고민이 있나요?", placeholder="여기에 고민을 적어주세요.")
+    submit_btn = st.form_submit_button("고민 배달하기")
+
+    if submit_btn:
+        if not worry_text:
+            st.sidebar.warning("내용을 입력해주세요!")
+        else:
+            # 필터링 적용
+            clean_content, found = filter_text(worry_text)
+            new_id = len(st.session_state.df) + 1
+            new_row = {
+                "id": new_id,
+                "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "name": user_name if user_name else "익명 친구",
+                "content": clean_content,
+                "replies": ""
+            }
+            # 데이터 저장
+            st.session_state.df = pd.concat([st.session_state.df, pd.DataFrame([new_row])], ignore_index=True)
+            save_data(st.session_state.df)
+            if found:
+                st.sidebar.info(f"알림: 예쁜 말을 위해 일부 단어가 ❤️로 바뀌었어요!")
+            st.sidebar.success("고민이 성공적으로 등록되었습니다!")
+            st.rerun()
+
+# --- 메인 화면: 고민 목록 ---
+st.subheader("🌻 친구들의 고민 읽어보기")
+
+if st.session_state.df.empty:
+    st.info("아직 도착한 고민이 없어요. 첫 번째 고민을 남겨보세요!")
+else:
+    # 최신글이 위로 오게 정렬
+    for idx, row in st.session_state.df[::-1].iterrows():
+        with st.container():
+            st.markdown(f"""
+            <div class="worry-card">
+                <small style="color: gray;">{row['date']}</small><br>
+                <strong>👤 {row['name']} 친구의 고민:</strong><br>
+                <p style="font-size: 1.1em; color: #333;">{row['content']}</p>
+            </div>
+            """, unsafe_allow_html=True)
+            
+            # 답변(댓글) 보여주기
+            if str(row['replies']) != "nan" and row['replies'] != "":
+                replies_list = str(row['replies']).split("||")
+                for r in replies_list:
+                    if r:
+                        st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;💬 {r}")
+
+            # 답변 달기
+            with st.expander("💡 위로의 말 남겨주기"):
+                reply_input = st.text_input("친구가 힘이 날 수 있는 말을 적어주세요.", key=f"input_{row['id']}")
+                if st.button("답변 등록", key=f"btn_{row['id']}"):
+                    if reply_input:
+                        clean_reply, _ = filter_text(reply_input)
+                        current_replies = str(row['replies'])
+                        if current_replies == "nan" or current_replies == "":
+                            new_replies = clean_reply
+                        else:
+                            new_replies = current_replies + "||" + clean_reply
+                        
+                        st.session_state.df.at[idx, 'replies'] = new_replies
+                        save_data(st.session_state.df)
+                        st.rerun()
+            st.write("") # 간격 띄우기
